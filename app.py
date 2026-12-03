@@ -476,9 +476,14 @@ def page_attendance():
 def page_ai():
     st.title("🏠 Начало · AI асистент")
     st.caption(f"Здравей, {st.session_state.uname}! Питай ме за планове на уроци, тестове, обяснения и идеи.")
-    key = cfg("OPENAI_API_KEY")
+    key = (st.session_state.get("api_key") or cfg("OPENAI_API_KEY")).strip().strip("\"'")
+    with st.expander("🔑 API ключ", expanded=not key):
+        k = st.text_input("Постави OpenAI API ключа тук (важи за тази сесия, не се записва)", type="password")
+        if k and k.strip().strip("\"'") != st.session_state.get("api_key"):
+            st.session_state.api_key = k.strip().strip("\"'")
+            st.rerun()
     if not key:
-        st.warning("Липсва OPENAI_API_KEY. Добави го в `.env` (локално) или в Streamlit secrets.")
+        st.warning("Постави API ключа в полето по-горе или го добави в `.env`.")
         return
     with st.expander("Контекст (по желание)"):
         c = st.columns(3)
@@ -517,7 +522,7 @@ def page_ai():
                 text = st.write_stream(gen())
             st.session_state.chat.append({"role": "assistant", "content": text})
         except AuthenticationError:
-            st.error("Невалиден API ключ.")
+            st.error(f"Невалиден API ключ (започва с {key[:7]}…, дължина {len(key)}). Създай нов на platform.openai.com/api-keys и го постави в полето „API ключ“ по-горе.")
         except RateLimitError:
             st.error("Лимитът на заявките е достигнат. Опитай след малко.")
         except Exception as e:
