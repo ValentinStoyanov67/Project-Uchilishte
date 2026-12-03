@@ -1,4 +1,6 @@
-
-streamlit
-openai
-python-dotenv
+streamlit>=1.40,<2
+sqlalchemy>=2.0,<3
+pandas>=2.0
+plotly>=5.20
+openai>=1.40
+python-dotenv>=1.0
