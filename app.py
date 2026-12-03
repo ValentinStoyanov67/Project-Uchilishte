@@ -8,7 +8,6 @@ from contextlib import contextmanager
 from datetime import date, datetime
 
 import pandas as pd
-import plotly.express as px
 import streamlit as st
 from dotenv import load_dotenv
 from sqlalchemy import (Column, Date, DateTime, Float, ForeignKey, Integer, String,
@@ -31,6 +30,29 @@ def cfg(key: str, default: str = "") -> str:
 
 GRADE_TYPES = ["Писмен изпит", "Устно изпитване", "Домашна работа", "Проект", "Участие в час", "Друго"]
 ATT_STATUSES = ["Присъства", "Отсъства", "Закъснява", "Извинено"]
+SUBJECTS = ["Български език и литература", "Математика", "Английски език", "История и цивилизации",
+            "География и икономика", "Биология и здравно образование", "Физика и астрономия",
+            "Химия и опазване на околната среда", "Информатика", "Информационни технологии",
+            "Човекът и природата", "Човекът и обществото", "Музика", "Изобразително изкуство",
+            "Физическо възпитание и спорт"]
+
+ANIM_CSS = """<style>
+@keyframes fadeUp {from {opacity: 0; transform: translateY(14px);} to {opacity: 1; transform: none;}}
+.block-container {animation: fadeUp .5s ease both;}
+[data-testid="stMetric"] {background: rgba(120,120,160,.12); padding: 14px 16px; border-radius: 14px;
+    transition: transform .2s, box-shadow .2s; animation: fadeUp .6s ease both;}
+[data-testid="stMetric"]:hover {transform: translateY(-4px); box-shadow: 0 8px 20px rgba(0,0,0,.25);}
+.stButton > button, .stDownloadButton > button {transition: transform .15s, box-shadow .15s;}
+.stButton > button:hover, .stDownloadButton > button:hover {transform: translateY(-2px); box-shadow: 0 6px 14px rgba(0,0,0,.25);}
+[data-testid="stExpander"] {animation: fadeUp .5s ease both;}
+</style>"""
+
+
+def subject_input(key: str) -> str:
+    """Предмет от списък; по желание друг предмет, ако не е в списъка."""
+    chosen = st.selectbox("Предмет", SUBJECTS, key=f"{key}_s")
+    other = st.text_input("Друг предмет (само ако не е в списъка)", key=f"{key}_o")
+    return other.strip() or chosen
 
 # ------------------------------------------------------------------- Модели
 Base = declarative_base()
@@ -195,39 +217,6 @@ def students_df(s, uid, active_only=True):
     return df_from(s, stmt, ["id", "Име", "Номер", "Клас", "Имейл на родител", "Активен"])
 
 
-def page_dashboard():
-    uid = st.session_state.uid
-    st.title("📊 Табло")
-    with db() as s:
-        sd = students_df(s, uid)
-        gr = df_from(s, select(Grade.value, Grade.subject).where(Grade.teacher_id == uid), ["v", "subject"])
-        att = df_from(s, select(Attendance.status).where(Attendance.teacher_id == uid), ["status"])
-        n_lessons = len(s.scalars(select(Lesson.id).where(Lesson.teacher_id == uid)).all())
-        recent = df_from(s, select(Student.full_name, Grade.subject, Grade.value, Grade.grade_date)
-                         .join(Student, Student.id == Grade.student_id).where(Grade.teacher_id == uid)
-                         .order_by(Grade.id.desc()).limit(8), ["Ученик", "Предмет", "Оценка", "Дата"])
-    c = st.columns(4)
-    c[0].metric("Ученици", len(sd))
-    c[1].metric("Уроци", n_lessons)
-    c[2].metric("Среден успех", f"{gr.v.mean():.2f}" if len(gr) else "—")
-    c[3].metric("Присъствия", f"{att.status.isin(['Присъства', 'Закъснява']).mean() * 100:.0f}%" if len(att) else "—")
-    if not len(sd):
-        st.info("Още няма данни. Започни от „Ученици“ и добави първия си ученик.")
-        return
-    l, r = st.columns(2)
-    with l:
-        st.subheader("Последни оценки")
-        st.dataframe(recent, hide_index=True, use_container_width=True)
-    with r:
-        st.subheader("Среден успех по предмет")
-        if len(gr) >= 3:
-            st.plotly_chart(px.bar(gr.groupby("subject").v.mean().reset_index(), x="subject", y="v",
-                                   labels={"subject": "Предмет", "v": "Среден"}, range_y=[2, 6]),
-                            use_container_width=True)
-        else:
-            st.caption("Недостатъчно оценки за графика (поне 3).")
-
-
 def page_students():
     uid = st.session_state.uid
     st.title("👩‍🎓 Ученици")
@@ -286,6 +275,7 @@ def page_students():
                         else:
                             s.add(Student(teacher_id=uid, full_name=nm.strip(), student_number=num.strip(),
                                           class_name=cl.strip(), parent_email=pe.strip() or None))
+                            st.toast(f"Добавен ученик: {nm} 🎉")
                             st.success(f"Добавен: {nm}")
     with t3:
         with db() as s:
@@ -330,7 +320,7 @@ def grades_df(s, uid):
 def page_grades():
     uid = st.session_state.uid
     st.title("📝 Оценки")
-    t1, t2, t3 = st.tabs(["Дневник", "Добави оценка", "Анализ"])
+    t1, t2 = st.tabs(["Дневник", "Добави оценка"])
     with db() as s:
         sd = students_df(s, uid)
         gd = grades_df(s, uid)
@@ -341,7 +331,7 @@ def page_grades():
             opts = {f"{r['Име']} ({r['Клас']})": int(r["id"]) for _, r in sd.iterrows()}
             with st.form("add_grade", clear_on_submit=True):
                 who = st.selectbox("Ученик", list(opts))
-                subj = st.text_input("Предмет")
+                subj = subject_input("grade")
                 val = st.number_input("Оценка (2.00 – 6.00)", 2.0, 6.0, 5.0, 0.25, format="%.2f")
                 typ = st.selectbox("Вид", GRADE_TYPES)
                 d = st.date_input("Дата", date.today())
@@ -354,6 +344,9 @@ def page_grades():
                             s.add(Grade(student_id=opts[who], teacher_id=uid, subject=subj.strip(),
                                         value=round(float(val), 2), grade_type=typ, grade_date=d,
                                         description=desc.strip() or None))
+                        st.toast("Оценката е записана ✅")
+                        if val >= 5.5:
+                            st.balloons()
                         st.success("Оценката е записана. Обнови таба „Дневник“.")
     with t1:
         if gd.empty:
@@ -389,27 +382,6 @@ def page_grades():
                         g = s.scalar(select(Grade).where(Grade.id == lab[pick], Grade.teacher_id == uid))
                         s.delete(g)
                     st.rerun()
-    with t3:
-        if len(gd) < 5:
-            st.info("Нужни са поне 5 оценки за смислен анализ.")
-        else:
-            m = st.columns(4)
-            m[0].metric("Среден успех", f"{gd['Оценка'].mean():.2f}")
-            m[1].metric("Най-висока", f"{gd['Оценка'].max():.2f}")
-            m[2].metric("Най-ниска", f"{gd['Оценка'].min():.2f}")
-            m[3].metric("Брой оценки", len(gd))
-            l, r = st.columns(2)
-            l.plotly_chart(px.histogram(gd, x="Оценка", nbins=9, title="Разпределение"), use_container_width=True)
-            avg = gd.groupby("Ученик")["Оценка"].mean().reset_index().sort_values("Оценка")
-            r.plotly_chart(px.bar(avg, x="Оценка", y="Ученик", orientation="h", title="Среден успех по ученик",
-                                  range_x=[2, 6]), use_container_width=True)
-            ts = gd.sort_values("Дата").groupby("Дата")["Оценка"].mean().reset_index()
-            st.plotly_chart(px.line(ts, x="Дата", y="Оценка", markers=True, title="Успех във времето"),
-                            use_container_width=True)
-            st.plotly_chart(px.bar(gd.groupby("Предмет")["Оценка"].mean().reset_index(), x="Предмет", y="Оценка",
-                                   title="Среден успех по предмет", range_y=[2, 6]), use_container_width=True)
-
-
 def page_lessons():
     uid = st.session_state.uid
     st.title("📚 Уроци")
@@ -418,7 +390,8 @@ def page_lessons():
         with st.form("add_lesson", clear_on_submit=True):
             title = st.text_input("Заглавие")
             a, b, c = st.columns(3)
-            subj = a.text_input("Предмет")
+            with a:
+                subj = subject_input("lesson")
             cls = b.text_input("Клас")
             d = c.date_input("Дата", date.today())
             desc = st.text_input("Кратко описание")
@@ -431,6 +404,7 @@ def page_lessons():
                         s.add(Lesson(teacher_id=uid, title=title.strip(), subject=subj.strip(),
                                      class_name=cls.strip(), lesson_date=d, description=desc.strip(),
                                      content=content))
+                    st.toast("Урокът е запазен 📚")
                     st.success("Урокът е запазен.")
     with t1:
         q = st.text_input("Търсене")
@@ -500,14 +474,16 @@ def page_attendance():
 
 
 def page_ai():
-    st.title("🤖 AI асистент")
+    st.title("🏠 Начало · AI асистент")
+    st.caption(f"Здравей, {st.session_state.uname}! Питай ме за планове на уроци, тестове, обяснения и идеи.")
     key = cfg("OPENAI_API_KEY")
     if not key:
         st.warning("Липсва OPENAI_API_KEY. Добави го в `.env` (локално) или в Streamlit secrets.")
         return
     with st.expander("Контекст (по желание)"):
         c = st.columns(3)
-        subj = c[0].text_input("Предмет")
+        subj = c[0].selectbox("Предмет", ["Не е посочен"] + SUBJECTS)
+        subj = "" if subj == "Не е посочен" else subj
         lvl = c[1].text_input("Клас / ниво")
         lang = c[2].text_input("Език на отговора", "български")
     system = ("You are EduSphere AI, an educational assistant for teachers. Provide accurate, age-appropriate, "
@@ -549,6 +525,7 @@ def page_ai():
 
 # ------------------------------------------------------------------ Старт
 def main():
+    st.markdown(ANIM_CSS, unsafe_allow_html=True)
     if "uid" not in st.session_state:
         login_page()
         return
@@ -558,12 +535,11 @@ def main():
             st.session_state.clear()
             st.rerun()
     nav = st.navigation([
-        st.Page(page_dashboard, title="Табло", icon="📊", default=True),
+        st.Page(page_ai, title="Начало", icon="🏠", default=True),
         st.Page(page_students, title="Ученици", icon="👩‍🎓"),
         st.Page(page_grades, title="Оценки", icon="📝"),
         st.Page(page_lessons, title="Уроци", icon="📚"),
         st.Page(page_attendance, title="Присъствия", icon="✅"),
-        st.Page(page_ai, title="AI асистент", icon="🤖"),
     ])
     nav.run()
 
